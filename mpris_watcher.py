@@ -30,8 +30,8 @@ PLAYER_IFACE = "org.mpris.MediaPlayer2.Player"
 PROPS_IFACE = "org.freedesktop.DBus.Properties"
 
 
-def parse_metadata(metadata: dict) -> tuple[str, str] | None:
-    """raw {str: Variant} MPRIS Metadata map -> (title, artist), artist may be ''."""
+def parse_metadata(metadata: dict) -> tuple[str, str, str] | None:
+    """raw {str: Variant} MPRIS Metadata map -> (title, artist, art_url); artist/art_url may be ''."""
     title_v = metadata.get("xesam:title")
     title = title_v.value if title_v else None
     if not title:
@@ -39,11 +39,13 @@ def parse_metadata(metadata: dict) -> tuple[str, str] | None:
     artist_v = metadata.get("xesam:artist")
     artists = artist_v.value if artist_v else None
     artist = ", ".join(artists) if artists else ""
-    return title, artist
+    art_url_v = metadata.get("mpris:artUrl")
+    art_url = art_url_v.value if art_url_v else ""
+    return title, artist, art_url
 
 
 class MprisWatcher(QObject):
-    track_changed = Signal(str, str)  # title, artist ('' if unknown)
+    track_changed = Signal(str, str, str)  # title, artist, art_url (each may be '')
 
     def __init__(self):
         super().__init__()
@@ -126,8 +128,11 @@ class MprisWatcher(QObject):
 
     def _announce(self, metadata):
         parsed = parse_metadata(metadata)
-        if not parsed or parsed == self._last_key:
+        if not parsed:
             return
-        self._last_key = parsed
-        title, artist = parsed
-        self.track_changed.emit(title, artist)
+        title, artist, art_url = parsed
+        key = (title, artist)
+        if key == self._last_key:
+            return
+        self._last_key = key
+        self.track_changed.emit(title, artist, art_url)

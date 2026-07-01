@@ -20,7 +20,8 @@ from enum import Enum, auto
 from PySide6.QtCore import QPoint, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QPixmap, QTransform
 from PySide6.QtMultimedia import QSoundEffect
-from PySide6.QtWidgets import QApplication, QLabel, QMenu, QVBoxLayout, QWidget
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
+from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QMenu, QWidget
 
 from mpris_watcher import MprisWatcher
 
@@ -35,6 +36,7 @@ GROUND_MARGIN = 0  # px above the bottom of the available screen area
 FLIP_TRANSFORM = QTransform().scale(-1, 1)
 BUBBLE_DURATION_MS = 6000
 BUBBLE_MAX_WIDTH = 240
+ART_SIZE = 48
 
 
 class SpeechBubble(QWidget):
@@ -50,27 +52,50 @@ class SpeechBubble(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
 
-        self.label = QLabel(self)
-        self.label.setWordWrap(True)
-        self.label.setMaximumWidth(BUBBLE_MAX_WIDTH)
-        self.label.setStyleSheet(
+        # the container (not `self`) carries the visible chrome -- QFrame reliably
+        # paints stylesheet backgrounds/borders, which a bare translucent QWidget doesn't
+        self.container = QFrame(self)
+        self.container.setStyleSheet(
             "background-color: rgb(123, 123, 125);"  # matches the cat sprite's body gray
-            "color: black; border: 3px solid black; border-radius: 10px;"
-            "padding: 8px 12px; font-size: 12px;"
+            "border: 3px solid black; border-radius: 10px;"
         )
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.label)
+
+        self.art_label = QLabel(self.container)
+        self.art_label.setFixedSize(ART_SIZE, ART_SIZE)
+        self.art_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.art_label.setStyleSheet(
+            "border: 2px solid black; border-radius: 4px; background: rgb(90, 90, 92);"
+        )
+        self.art_label.hide()
+
+        self.text_label = QLabel(self.container)
+        self.text_label.setWordWrap(True)
+        self.text_label.setMaximumWidth(BUBBLE_MAX_WIDTH)
+        self.text_label.setStyleSheet("color: black; font-size: 12px; border: none; background: transparent;")
+
+        container_layout = QHBoxLayout(self.container)
+        container_layout.setContentsMargins(10, 8, 10, 8)
+        container_layout.setSpacing(8)
+        container_layout.addWidget(self.art_label)
+        container_layout.addWidget(self.text_label)
+
+        outer_layout = QHBoxLayout(self)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.addWidget(self.container)
 
         self.hide_timer = QTimer(self)
         self.hide_timer.setSingleShot(True)
         self.hide_timer.timeout.connect(self.hide)
 
+        self._network_manager = QNetworkAccessManager(self)
+        self._art_request_id = 0
+
         self._anchor_x = 0
         self._anchor_y = 0
 
-    def show_text(self, text, anchor_x, anchor_y):
-        self.label.setText(text)
+    def show_text(self, text, anchor_x, anchor_y, art_url=""):
+        self.text_label.setText(text)
+        self._load_art(art_url)
         self.adjustSize()
         self._anchor_x, self._anchor_y = anchor_x, anchor_y
         self.reposition(anchor_x, anchor_y)
@@ -86,6 +111,46 @@ class SpeechBubble(QWidget):
         x = max(screen.x(), min(x, screen.x() + screen.width() - self.width()))
         y = max(screen.y(), int(anchor_y - self.height() - 12))
         self.move(x, y)
+
+    # ---- album art ----
+    def _load_art(self, art_url):
+        self._art_request_id += 1
+        request_id = self._art_request_id
+
+        if not art_url:
+            self.art_label.hide()
+            return
+
+        url = QUrl(art_url)
+        if url.isLocalFile():
+            self._set_art_pixmap(QPixmap(url.toLocalFile()))
+            return
+
+        reply = self._network_manager.get(QNetworkRequest(url))
+        reply.finished.connect(lambda: self._on_art_downloaded(reply, request_id))
+
+    def _on_art_downloaded(self, reply, request_id):
+        pix = QPixmap()
+        if request_id == self._art_request_id and reply.error() == QNetworkReply.NetworkError.NoError:
+            pix.loadFromData(reply.readAll())
+        reply.deleteLater()
+        if request_id == self._art_request_id:
+            self._set_art_pixmap(pix)
+
+    def _set_art_pixmap(self, pix):
+        if pix.isNull():
+            self.art_label.hide()
+        else:
+            scaled = pix.scaled(
+                ART_SIZE,
+                ART_SIZE,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            self.art_label.setPixmap(scaled)
+            self.art_label.show()
+        self.adjustSize()
+        self.reposition(self._anchor_x, self._anchor_y)
 
 
 class State(Enum):
@@ -159,7 +224,7 @@ class Pet(QWidget):
         self.enter_state(State.IDLE)
         self.show()
 
-    def say(self, title, artist):
+    def say(self, title, artist, art_url):
         lines = [f'<div align="center" style="margin:0"><b>{html.escape(title)}</b></div>']
         if artist:
             lines.append(
@@ -167,7 +232,7 @@ class Pet(QWidget):
                 f'<b style="font-weight:900">♫</b> <b>{html.escape(artist)}</b> '
                 f'<b style="font-weight:900">♫</b></div>'
             )
-        self.bubble.show_text("".join(lines), self.pos_x + SPRITE_W / 2, self.pos_y)
+        self.bubble.show_text("".join(lines), self.pos_x + SPRITE_W / 2, self.pos_y, art_url)
 
     # ---- animation ----
     def current_frames(self):

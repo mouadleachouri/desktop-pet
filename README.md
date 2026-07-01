@@ -33,10 +33,12 @@ to match if you switch.
 
 `mpris_watcher.py` watches every [MPRIS2](https://specifications.freedesktop.org/mpris-spec/latest/)-compatible
 media player on the session D-Bus (Spotify, VLC, mpv, browsers, MPD via
-mpDris2, etc.) and pops a speech bubble reading "Currently playing: Title by
-Artist" above the pet whenever the track changes. No config needed — it picks
-up any player that speaks MPRIS automatically, including ones that start
-after the pet does.
+mpDris2, etc.) and pops a speech bubble above the pet whenever the track
+changes, showing the bold centered title, artist, and album art (if the
+player exposes `mpris:artUrl`) as a thumbnail — local `file://` art loads
+directly, remote `http(s)://` art is fetched asynchronously via
+`QNetworkAccessManager`. No config needed — it picks up any player that
+speaks MPRIS automatically, including ones that start after the pet does.
 
 ## Meow
 
