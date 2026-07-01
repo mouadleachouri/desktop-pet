@@ -1,0 +1,25 @@
+[project]
+name = "desktop-pet"
+version = "0.1.0"
+description = "A tiny overlay desktop pet that roams your screen and announces the current song"
+authors = [
+    { name = "Mouad Leachouri", email = "mouad.leachouri@proton.me" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "dbus-next>=0.2.3",
+    "pillow>=12.3.0",
+    "pyside6>=6.11.1",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.15.20",
+    "ty>=0.0.55",
+]
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]

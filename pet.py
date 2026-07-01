@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""A tiny desktop pet that walks back and forth along the bottom of your screen.
+
+Runs as a small, frameless, always-on-top, transparent window sized to the
+sprite itself (not a fullscreen overlay), so it never intercepts clicks
+outside its own bounding box. Click-and-drag to pick it up; right-click to
+quit.
+
+Must run under XWayland (QT_QPA_PLATFORM=xcb) on Wayland sessions, since
+Wayland forbids clients from positioning their own top-level windows -- see
+run.sh.
+"""
+
+import html
+import os
+import random
+import sys
+from enum import Enum, auto
+
+from PySide6.QtCore import QPoint, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QPixmap, QTransform
+from PySide6.QtMultimedia import QSoundEffect
+from PySide6.QtWidgets import QApplication, QLabel, QMenu, QVBoxLayout, QWidget
+
+from mpris_watcher import MprisWatcher
+
+SPRITE_DIR = os.path.join(os.path.dirname(__file__), "sprites")
+SOUND_DIR = os.path.join(os.path.dirname(__file__), "sounds")
+SPRITE_W, SPRITE_H = 64, 84  # matches the pre-cropped/pre-scaled PNGs in sprites/
+SPEED = 2  # px per tick while walking
+FALL_SPEED = 10  # px per tick while falling
+ANIM_TICK_MS = 150
+STEP_TICK_MS = 33
+GROUND_MARGIN = 0  # px above the bottom of the available screen area
+FLIP_TRANSFORM = QTransform().scale(-1, 1)
+BUBBLE_DURATION_MS = 6000
+BUBBLE_MAX_WIDTH = 240
+
+
+class SpeechBubble(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.X11BypassWindowManagerHint
+            | Qt.WindowType.WindowTransparentForInput
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+
+        self.label = QLabel(self)
+        self.label.setWordWrap(True)
+        self.label.setMaximumWidth(BUBBLE_MAX_WIDTH)
+        self.label.setStyleSheet(
+            "background-color: rgb(123, 123, 125);"  # matches the cat sprite's body gray
+            "color: black; border: 3px solid black; border-radius: 10px;"
+            "padding: 8px 12px; font-size: 12px;"
+        )
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.label)
+
+        self.hide_timer = QTimer(self)
+        self.hide_timer.setSingleShot(True)
+        self.hide_timer.timeout.connect(self.hide)
+
+        self._anchor_x = 0
+        self._anchor_y = 0
+
+    def show_text(self, text, anchor_x, anchor_y):
+        self.label.setText(text)
+        self.adjustSize()
+        self._anchor_x, self._anchor_y = anchor_x, anchor_y
+        self.reposition(anchor_x, anchor_y)
+        self.show()
+        self.hide_timer.start(BUBBLE_DURATION_MS)
+
+    def reposition(self, anchor_x, anchor_y):
+        self._anchor_x, self._anchor_y = anchor_x, anchor_y
+        if not self.isVisible():
+            return
+        screen = QApplication.primaryScreen().geometry()
+        x = int(anchor_x - self.width() / 2)
+        x = max(screen.x(), min(x, screen.x() + screen.width() - self.width()))
+        y = max(screen.y(), int(anchor_y - self.height() - 12))
+        self.move(x, y)
+
+
+class State(Enum):
+    WALK = auto()
+    IDLE = auto()
+    FALL = auto()
+    DRAGGED = auto()
+
+
+def load_frames(*names):
+    return [QPixmap(os.path.join(SPRITE_DIR, name)) for name in names]
+
+
+class Pet(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.X11BypassWindowManagerHint
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.setFixedSize(SPRITE_W, SPRITE_H)
+
+        self.label = QLabel(self)
+        self.label.setFixedSize(SPRITE_W, SPRITE_H)
+
+        self.frames = {
+            "idle": load_frames(*(f"idle_{i}.png" for i in range(6))),
+            "walk": load_frames(*(f"walk_{i}.png" for i in range(5))),
+            "drag": load_frames("drag_0.png"),
+            "fall": load_frames(*(f"fall_{i}.png" for i in range(5))),
+        }
+        self.frame_index = 0
+        self.facing_right = True
+
+        screen = QApplication.primaryScreen().availableGeometry()
+        self.screen_rect = QApplication.primaryScreen().geometry()
+        self.floor_y = screen.y() + screen.height() - SPRITE_H - GROUND_MARGIN
+        self.left_x = self.screen_rect.x()
+        self.right_x = self.screen_rect.x() + self.screen_rect.width() - SPRITE_W
+
+        self.pos_x = random.randint(self.left_x, self.right_x)
+        self.pos_y = self.floor_y
+        self.move(self.pos_x, self.pos_y)
+
+        self.state = State.IDLE
+        self.state_timer = 0
+        self.drag_offset = QPoint()
+
+        self.anim_timer = QTimer(self)
+        self.anim_timer.timeout.connect(self.advance_frame)
+        self.anim_timer.start(ANIM_TICK_MS)
+
+        self.step_timer = QTimer(self)
+        self.step_timer.timeout.connect(self.tick)
+        self.step_timer.start(STEP_TICK_MS)
+
+        self.bubble = SpeechBubble()
+
+        self.meow_sound = QSoundEffect(self)
+        self.meow_sound.setSource(QUrl.fromLocalFile(os.path.join(SOUND_DIR, "meow.wav")))
+        self.meow_sound.setVolume(0.7)
+
+        self.mpris = MprisWatcher()
+        self.mpris.track_changed.connect(self.say)
+        self.mpris.start()
+
+        self.enter_state(State.IDLE)
+        self.show()
+
+    def say(self, title, artist):
+        lines = [f'<div align="center" style="margin:0"><b>{html.escape(title)}</b></div>']
+        if artist:
+            lines.append(
+                f'<div align="center" style="margin:0">'
+                f'<b style="font-weight:900">♫</b> <b>{html.escape(artist)}</b> '
+                f'<b style="font-weight:900">♫</b></div>'
+            )
+        self.bubble.show_text("".join(lines), self.pos_x + SPRITE_W / 2, self.pos_y)
+
+    # ---- animation ----
+    def current_frames(self):
+        return {
+            State.WALK: self.frames["walk"],
+            State.IDLE: self.frames["idle"],
+            State.FALL: self.frames["fall"],
+            State.DRAGGED: self.frames["drag"],
+        }[self.state]
+
+    def advance_frame(self):
+        frames = self.current_frames()
+        self.frame_index = (self.frame_index + 1) % len(frames)
+        pix = frames[self.frame_index]
+        if self.facing_right:
+            pix = pix.transformed(FLIP_TRANSFORM)
+        self.label.setPixmap(pix)
+
+    # ---- state machine ----
+    def enter_state(self, state):
+        self.state = state
+        self.frame_index = 0
+        self.state_timer = 0
+        if state == State.IDLE:
+            self.state_duration = random.randint(30, 90)  # ticks
+        elif state == State.WALK:
+            self.state_duration = random.randint(60, 180)
+            self.facing_right = random.choice([True, False])
+
+    def tick(self):
+        self._advance_state()
+        self.bubble.reposition(self.pos_x + SPRITE_W / 2, self.pos_y)
+
+    def _advance_state(self):
+        self.state_timer += 1
+
+        if self.state == State.DRAGGED:
+            return  # position driven by mouse events
+
+        if self.state == State.IDLE:
+            if self.state_timer >= self.state_duration:
+                self.enter_state(State.WALK)
+            return
+
+        if self.state == State.WALK:
+            self.pos_x += SPEED if self.facing_right else -SPEED
+            hit_wall = False
+            if self.pos_x <= self.left_x:
+                self.pos_x = self.left_x
+                hit_wall = True
+            elif self.pos_x >= self.right_x:
+                self.pos_x = self.right_x
+                hit_wall = True
+            self.move(int(self.pos_x), int(self.pos_y))
+
+            if hit_wall:
+                # turn around at the screen edge instead of climbing it
+                self.facing_right = not self.facing_right
+                if random.random() < 0.4:
+                    self.enter_state(State.IDLE)
+            elif self.state_timer >= self.state_duration:
+                self.enter_state(State.IDLE)
+            return
+
+        if self.state == State.FALL:
+            self.pos_y += FALL_SPEED
+            if self.pos_y >= self.floor_y:
+                self.pos_y = self.floor_y
+                self.enter_state(State.IDLE)
+            self.move(int(self.pos_x), int(self.pos_y))
+            return
+
+    # ---- mouse interaction ----
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.enter_state(State.DRAGGED)
+            self.drag_offset = event.globalPosition().toPoint() - self.pos()
+        elif event.button() == Qt.MouseButton.RightButton:
+            self.show_context_menu(event.globalPosition().toPoint())
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.meow_sound.play()
+
+    def mouseMoveEvent(self, event):
+        if self.state == State.DRAGGED:
+            new_pos = event.globalPosition().toPoint() - self.drag_offset
+            self.pos_x, self.pos_y = new_pos.x(), new_pos.y()
+            self.move(new_pos)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.state == State.DRAGGED:
+            self.enter_state(State.FALL)
+
+    def show_context_menu(self, pos):
+        menu = QMenu(self)
+        quit_action = QAction("Quit pet", self)
+        quit_action.triggered.connect(QApplication.quit)
+        menu.addAction(quit_action)
+        menu.exec(pos)
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(True)
+    pet = Pet()  # noqa: F841 -- kept alive for the run, app.exec() blocks until quit
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
