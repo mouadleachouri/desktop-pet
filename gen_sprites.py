@@ -1,14 +1,16 @@
 """Generates a small pixel-art cat spritesheet as individual PNG frames.
 
-Run once (or whenever art changes) to (re)populate sprites/. The pet app
-loads these PNGs directly; no external art assets required.
+Run once (or whenever art changes) to (re)populate pets/cat-pixel/sprites/,
+an alternate procedural cat with no external art assets. To make it
+selectable in the pet's right-click menu, also add a pets/cat-pixel/sound.wav
+(see pets.py).
 """
 
 import os
 
 from PIL import Image
 
-OUT_DIR = os.path.join(os.path.dirname(__file__), "sprites")
+OUT_DIR = os.path.join(os.path.dirname(__file__), "pets", "cat-pixel", "sprites")
 os.makedirs(OUT_DIR, exist_ok=True)
 
 RGBA = tuple[int, int, int, int]

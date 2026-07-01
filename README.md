@@ -1,8 +1,8 @@
 # desktop-pet
 
-A tiny pixel cat that walks back and forth along the bottom of your screen,
-always on top of every window, and announces whatever song is currently
-playing.
+A tiny animal that walks back and forth along the bottom of your screen,
+always on top of every window, announces whatever song is currently playing,
+and can be switched between six critters from the right-click menu.
 
 ## Run
 
@@ -11,23 +11,27 @@ playing.
 ```
 
 - **Left-click + drag**: pick the pet up and move it (it falls back to the floor on release).
-- **Double-click**: meow.
-- **Right-click**: quit menu.
+- **Double-click**: pet-specific sound (meow, quack, squeak, growl...).
+- **Right-click → Switch pet**: Cat, Bunny, Duck, Penguin, Polar Bear, or Teddy Bear.
+- **Right-click → Quit pet**.
 
-## Sprites
+## Pets
 
-Current sprites (`sprites/*.png`) are cropped/resized frames from a CC0 asset
-pack — see `sprites/CREDITS.md` for the source.
+Each pet lives in `pets/<key>/`: a `sprites/` folder (`idle_*.png`,
+`walk_*.png`, `fall_*.png`, `drag_*.png` — frame counts can differ per pet,
+they're discovered by globbing), a `sound.wav` for double-click, and a
+`CREDITS.md` for sourcing. `pets.py` is the registry — dropping in a new
+`pets/<key>/` folder with those files makes it selectable automatically, no
+code changes needed. The last-picked pet is remembered across restarts in
+`~/.config/desktop-pet/state.json`.
 
 `gen_sprites.py` generates an alternate procedural pixel-art cat with no
-external assets if you want to switch back:
+external assets, written to `pets/cat-pixel/sprites/` (add a matching
+`sound.wav` to make it selectable):
 
 ```sh
 uv run gen_sprites.py
 ```
-Note: the procedural set uses 16x16 square frames, so `SPRITE_W`/`SPRITE_H`
-and the per-state frame filenames in `pet.py` would need to be adjusted back
-to match if you switch.
 
 ## Now-playing bubble
 
@@ -40,18 +44,14 @@ directly, remote `http(s)://` art is fetched asynchronously via
 `QNetworkAccessManager`. No config needed — it picks up any player that
 speaks MPRIS automatically, including ones that start after the pet does.
 
-## Meow
-
-Double-clicking the pet plays `sounds/meow.wav` via `QtMultimedia` — see
-`sounds/CREDITS.md` for the source (CC0).
-
 ## Notes
 
 - This is a KDE **Wayland** session, so `run.sh` forces `QT_QPA_PLATFORM=xcb` to run
   the pet through XWayland. Native Wayland windows can't be repositioned by the
   client, which would break roaming entirely.
-- The window is sized to just the sprite (64x84px), not fullscreen, so it never
-  intercepts clicks outside its own bounds.
+- The window is sized to just the sprite (varies per pet, ~50-65px wide x
+  84px tall), not fullscreen, so it never intercepts clicks outside its own
+  bounds. Switching pets resizes the window and re-floors it.
 
 ## Development
 

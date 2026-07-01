@@ -12,22 +12,19 @@ run.sh.
 """
 
 import html
-import os
 import random
 import sys
 from enum import Enum, auto
 
 from PySide6.QtCore import QPoint, Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QPixmap, QTransform
+from PySide6.QtGui import QAction, QActionGroup, QPixmap, QTransform
 from PySide6.QtMultimedia import QSoundEffect
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QMenu, QWidget
 
+import pets
 from mpris_watcher import MprisWatcher
 
-SPRITE_DIR = os.path.join(os.path.dirname(__file__), "sprites")
-SOUND_DIR = os.path.join(os.path.dirname(__file__), "sounds")
-SPRITE_W, SPRITE_H = 64, 84  # matches the pre-cropped/pre-scaled PNGs in sprites/
 SPEED = 2  # px per tick while walking
 FALL_SPEED = 10  # px per tick while falling
 ANIM_TICK_MS = 150
@@ -160,10 +157,6 @@ class State(Enum):
     DRAGGED = auto()
 
 
-def load_frames(*names):
-    return [QPixmap(os.path.join(SPRITE_DIR, name)) for name in names]
-
-
 class Pet(QWidget):
     def __init__(self):
         super().__init__()
@@ -175,29 +168,14 @@ class Pet(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
-        self.setFixedSize(SPRITE_W, SPRITE_H)
 
         self.label = QLabel(self)
-        self.label.setFixedSize(SPRITE_W, SPRITE_H)
-
-        self.frames = {
-            "idle": load_frames(*(f"idle_{i}.png" for i in range(6))),
-            "walk": load_frames(*(f"walk_{i}.png" for i in range(5))),
-            "drag": load_frames("drag_0.png"),
-            "fall": load_frames(*(f"fall_{i}.png" for i in range(5))),
-        }
         self.frame_index = 0
         self.facing_right = True
 
-        screen = QApplication.primaryScreen().availableGeometry()
         self.screen_rect = QApplication.primaryScreen().geometry()
-        self.floor_y = screen.y() + screen.height() - SPRITE_H - GROUND_MARGIN
-        self.left_x = self.screen_rect.x()
-        self.right_x = self.screen_rect.x() + self.screen_rect.width() - SPRITE_W
-
-        self.pos_x = random.randint(self.left_x, self.right_x)
-        self.pos_y = self.floor_y
-        self.move(self.pos_x, self.pos_y)
+        available = QApplication.primaryScreen().availableGeometry()
+        self.floor_bottom = available.y() + available.height() - GROUND_MARGIN
 
         self.state = State.IDLE
         self.state_timer = 0
@@ -213,16 +191,45 @@ class Pet(QWidget):
 
         self.bubble = SpeechBubble()
 
-        self.meow_sound = QSoundEffect(self)
-        self.meow_sound.setSource(QUrl.fromLocalFile(os.path.join(SOUND_DIR, "meow.wav")))
-        self.meow_sound.setVolume(0.7)
+        self.click_sound = QSoundEffect(self)
+        self.click_sound.setVolume(0.7)
 
         self.mpris = MprisWatcher()
         self.mpris.track_changed.connect(self.say)
         self.mpris.start()
 
-        self.enter_state(State.IDLE)
+        self.pet_key = pets.load_last_pet()
+        self.pos_x = random.randint(self.screen_rect.x(), self.screen_rect.x() + self.screen_rect.width())
+        self._apply_pet(self.pet_key)
+
         self.show()
+
+    def switch_pet(self, key):
+        if key == self.pet_key:
+            return
+        self.pet_key = key
+        pets.save_last_pet(key)
+        self._apply_pet(key)
+
+    def _apply_pet(self, key):
+        frame_paths = pets.sprite_paths(key)
+        self.frames = {state: [QPixmap(p) for p in paths] for state, paths in frame_paths.items()}
+
+        idle_frame = self.frames["idle"][0]
+        self.sprite_w, self.sprite_h = idle_frame.width(), idle_frame.height()
+        self.setFixedSize(self.sprite_w, self.sprite_h)
+        self.label.setFixedSize(self.sprite_w, self.sprite_h)
+
+        self.floor_y = self.floor_bottom - self.sprite_h
+        self.left_x = self.screen_rect.x()
+        self.right_x = self.screen_rect.x() + self.screen_rect.width() - self.sprite_w
+        self.pos_x = max(self.left_x, min(self.pos_x, self.right_x))
+        self.pos_y = self.floor_y
+        self.move(int(self.pos_x), int(self.pos_y))
+
+        self.click_sound.setSource(QUrl.fromLocalFile(pets.sound_path(key)))
+
+        self.enter_state(State.IDLE)
 
     def say(self, title, artist, art_url):
         lines = [f'<div align="center" style="margin:0"><b>{html.escape(title)}</b></div>']
@@ -232,7 +239,7 @@ class Pet(QWidget):
                 f'<b style="font-weight:900">♫</b> <b>{html.escape(artist)}</b> '
                 f'<b style="font-weight:900">♫</b></div>'
             )
-        self.bubble.show_text("".join(lines), self.pos_x + SPRITE_W / 2, self.pos_y, art_url)
+        self.bubble.show_text("".join(lines), self.pos_x + self.sprite_w / 2, self.pos_y, art_url)
 
     # ---- animation ----
     def current_frames(self):
@@ -264,7 +271,7 @@ class Pet(QWidget):
 
     def tick(self):
         self._advance_state()
-        self.bubble.reposition(self.pos_x + SPRITE_W / 2, self.pos_y)
+        self.bubble.reposition(self.pos_x + self.sprite_w / 2, self.pos_y)
 
     def _advance_state(self):
         self.state_timer += 1
@@ -315,7 +322,7 @@ class Pet(QWidget):
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            self.meow_sound.play()
+            self.click_sound.play()
 
     def mouseMoveEvent(self, event):
         if self.state == State.DRAGGED:
@@ -329,6 +336,18 @@ class Pet(QWidget):
 
     def show_context_menu(self, pos):
         menu = QMenu(self)
+
+        switch_menu = menu.addMenu("Switch pet")
+        group = QActionGroup(switch_menu)
+        group.setExclusive(True)
+        for key in pets.available_pets():
+            action = QAction(pets.display_name(key), switch_menu, checkable=True)
+            action.setChecked(key == self.pet_key)
+            action.triggered.connect(lambda _checked, k=key: self.switch_pet(k))
+            group.addAction(action)
+            switch_menu.addAction(action)
+
+        menu.addSeparator()
         quit_action = QAction("Quit pet", self)
         quit_action.triggered.connect(QApplication.quit)
         menu.addAction(quit_action)
