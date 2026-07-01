@@ -11,6 +11,8 @@ and can be switched between six critters from the right-click menu.
 ```
 
 - **Left-click + drag**: pick the pet up and move it (it falls back to the floor on release).
+  25% of the time it just ignores you instead — stays put and shows a
+  speech bubble with `assets/dog_ignoring.png` (no text).
 - **Double-click**: pet-specific sound (meow, quack, squeak, growl...).
 - **Right-click → Switch pet**: Cat, Bunny, Duck, Penguin, Polar Bear, or Teddy Bear.
 - **Right-click → Quit pet**.

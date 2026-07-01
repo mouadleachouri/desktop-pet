@@ -12,6 +12,7 @@ run.sh.
 """
 
 import html
+import os
 import random
 import sys
 from enum import Enum, auto
@@ -34,6 +35,9 @@ FLIP_TRANSFORM = QTransform().scale(-1, 1)
 BUBBLE_DURATION_MS = 6000
 BUBBLE_MAX_WIDTH = 240
 ART_SIZE = 48
+REACTION_IMAGE_SIZE = 130
+IGNORE_DRAG_PROBABILITY = 0.25
+IGNORE_DRAG_IMAGE = os.path.join(os.path.dirname(__file__), "assets", "dog_ignoring.png")
 
 
 class SpeechBubble(QWidget):
@@ -70,11 +74,17 @@ class SpeechBubble(QWidget):
         self.text_label.setMaximumWidth(BUBBLE_MAX_WIDTH)
         self.text_label.setStyleSheet("color: black; font-size: 12px; border: none; background: transparent;")
 
+        self.image_label = QLabel(self.container)
+        self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.image_label.setStyleSheet("border: none; background: transparent;")
+        self.image_label.hide()
+
         container_layout = QHBoxLayout(self.container)
         container_layout.setContentsMargins(10, 8, 10, 8)
         container_layout.setSpacing(8)
         container_layout.addWidget(self.art_label)
         container_layout.addWidget(self.text_label)
+        container_layout.addWidget(self.image_label)
 
         outer_layout = QHBoxLayout(self)
         outer_layout.setContentsMargins(0, 0, 0, 0)
@@ -91,8 +101,30 @@ class SpeechBubble(QWidget):
         self._anchor_y = 0
 
     def show_text(self, text, anchor_x, anchor_y, art_url=""):
+        self.image_label.hide()
+        self.text_label.show()
         self.text_label.setText(text)
         self._load_art(art_url)
+        self.adjustSize()
+        self._anchor_x, self._anchor_y = anchor_x, anchor_y
+        self.reposition(anchor_x, anchor_y)
+        self.show()
+        self.hide_timer.start(BUBBLE_DURATION_MS)
+
+    def show_image(self, path, anchor_x, anchor_y):
+        self.art_label.hide()
+        self.text_label.hide()
+        pix = QPixmap(path)
+        if not pix.isNull():
+            scaled = pix.scaled(
+                REACTION_IMAGE_SIZE,
+                REACTION_IMAGE_SIZE,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            self.image_label.setFixedSize(scaled.size())
+            self.image_label.setPixmap(scaled)
+            self.image_label.show()
         self.adjustSize()
         self._anchor_x, self._anchor_y = anchor_x, anchor_y
         self.reposition(anchor_x, anchor_y)
@@ -315,6 +347,9 @@ class Pet(QWidget):
     # ---- mouse interaction ----
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            if random.random() < IGNORE_DRAG_PROBABILITY:
+                self.bubble.show_image(IGNORE_DRAG_IMAGE, self.pos_x + self.sprite_w / 2, self.pos_y)
+                return
             self.enter_state(State.DRAGGED)
             self.drag_offset = event.globalPosition().toPoint() - self.pos()
         elif event.button() == Qt.MouseButton.RightButton:
