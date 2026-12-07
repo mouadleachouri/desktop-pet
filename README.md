@@ -46,6 +46,18 @@ directly, remote `http(s)://` art is fetched asynchronously via
 `QNetworkAccessManager`. No config needed — it picks up any player that
 speaks MPRIS automatically, including ones that start after the pet does.
 
+## Walking on windows
+
+On KDE Plasma the pet also climbs onto windows. `kwin_bridge.py` loads a small KWin script
+(`kwin_windows.js`) that reports where the visible windows are, so the pet can stand on their
+title bars (`surfaces.py`). It also captures thin strips of the screen through KWin's
+ScreenShot2 interface and walks on the strong horizontal edges it finds there, such as toolbars,
+dividers and the tops of images (`contrast.py`).
+
+KWin only grants that capture to apps with an installed desktop file that asks for it, so
+`run.sh` writes one to `~/.local/share/applications/desktop-pet.desktop` (it also puts the pet
+in the app launcher). On other desktops the pet keeps to the bottom of the screen.
+
 ## Notes
 
 - This is a KDE **Wayland** session, so `run.sh` forces `QT_QPA_PLATFORM=xcb` to run

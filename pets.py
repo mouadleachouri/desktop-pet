@@ -61,16 +61,31 @@ def sound_path(key):
     return os.path.join(PETS_DIR, key, "sound.wav")
 
 
-def load_last_pet():
+def _load_state():
     try:
         with open(CONFIG_PATH) as f:
-            key = json.load(f).get("pet", DEFAULT_PET)
+            state = json.load(f)
+        return state if isinstance(state, dict) else {}
     except (OSError, ValueError):
-        return DEFAULT_PET
+        return {}
+
+
+def load_setting(key, default):
+    return _load_state().get(key, default)
+
+
+def save_setting(key, value):
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    state = _load_state()
+    state[key] = value
+    with open(CONFIG_PATH, "w") as f:
+        json.dump(state, f)
+
+
+def load_last_pet():
+    key = load_setting("pet", DEFAULT_PET)
     return key if key in available_pets() else DEFAULT_PET
 
 
 def save_last_pet(key):
-    os.makedirs(CONFIG_DIR, exist_ok=True)
-    with open(CONFIG_PATH, "w") as f:
-        json.dump({"pet": key}, f)
+    save_setting("pet", key)
